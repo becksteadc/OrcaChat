@@ -2,3 +2,4 @@
 /.cache
 /chat-client
 /chat-server
+tmp_*
