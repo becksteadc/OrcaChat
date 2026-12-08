@@ -20,8 +20,8 @@ int ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
 		r->capacity *= 2;
 		r->entries[(r->num_stored + r->front) % r->capacity] = entry;
 		++(r->num_stored);
-		return 0;
 	}
+	return 0;
 }
 
 //return 0 on success, 1 on queue empty

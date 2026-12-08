@@ -139,37 +139,61 @@ void *broadcast_routine(void *args) {
 #error "Maximum Name Length cannot be larger than the allowed buffer"
 #endif
 void *client_handler(void *args) {
+	uint8_t mem_mgmt_flag = 0;
+	enum mem_mgmt_map {
+		CLIENT_NAME = 0x1, //1
+		BUF = 0x2, //2
+		CONN_FD = 0x4, //4
+		IN_FD = 0x8, //8
+		OUT_FD = 0x10, //16
+		CONN_IN = 0x20, //32
+		CONN_OUT = 0x40, //64
+		MSG_ENTRY = 0x80, //128
+	};
 	struct Client_Handler_Args *a = args;
+	mem_mgmt_flag |= CONN_FD; //a->conn_fd file descriptor, passed in as arg.
 	size_t name_len = 64;
-	char *client_name = malloc(name_len * sizeof(*client_name));
 	ssize_t buf_len = 256;
-	char *buf = malloc(buf_len * sizeof(*buf));
 	ssize_t bytes_read = 0;
+	struct Ring_Entry *msg_entry = NULL;
+
+	char *client_name = malloc(name_len * sizeof(*client_name));
+	mem_mgmt_flag |= CLIENT_NAME;
+	char *buf = malloc(buf_len * sizeof(*buf));
+	mem_mgmt_flag |= BUF;
+
 	int in_fd = dup(a->conn_fd);
 	if (in_fd == -1) {
 		fprintf(stderr, "Failed to dup() conn_fd=%d, errno=%d\n",
 			a->conn_fd, errno);
-		goto cleanup_conn_socket;
+		goto cleanup;
 	}
+	mem_mgmt_flag |= IN_FD;
+
 	int out_fd = dup(a->conn_fd);
 	if (out_fd == -1) {
 		fprintf(stderr, "Failed to dup() conn_fd=%d, errno=%d\n",
 			a->conn_fd, errno);
-		goto cleanup_in_fd;
+		goto cleanup;
 	}
+	mem_mgmt_flag |= OUT_FD;
 
 	FILE *conn_in = fdopen(in_fd, "r");
-	if (!conn_in) goto cleanup_all_fds;
+	if (!conn_in) goto cleanup;
+	mem_mgmt_flag &= ~(IN_FD);
+	mem_mgmt_flag |= CONN_IN;
+
 	FILE *conn_out = fdopen(out_fd, "w");
-	if (!conn_out) {
-		fclose(conn_in);
-		close(out_fd);
-		goto cleanup_conn_socket;
-	}
+	if (!conn_out) goto cleanup;
+	mem_mgmt_flag &= ~(OUT_FD);
+	mem_mgmt_flag |= CONN_OUT;
+
 	bytes_read = getline(&client_name, &name_len, conn_in);
+	mem_mgmt_flag |= CLIENT_NAME;
+
 	if (bytes_read == -1) {
 		fprintf(stderr, "getline() failed in client handler\n");
-		free(client_name);
+		goto cleanup;
 	}
 	client_name[bytes_read-1] = '\0';
 
@@ -178,39 +202,70 @@ void *client_handler(void *args) {
 
 	while(1) {
 		ssize_t b_read = getline(&buf, &buf_len, conn_in);
+		mem_mgmt_flag |= BUF;
 		if (b_read == -1) {
-			free(buf);
+			//free(buf);
 			if (ferror(conn_in)) {
 				fprintf(stderr, "error on stream is set, errno=%d\n", errno);
 			} else if (feof(conn_in)) {
 				fprintf(stderr, "eof on stream is set\n");
 			}
 			fprintf(stderr, "Breaking from user: <%s>'s client loop\n", client_name);
-			free(client_name);
-			goto cleanup_conn_socket;
+			//free(client_name);
+			goto cleanup;
 		}
 		pthread_mutex_lock(&message_queue.mutex);
-		struct Ring_Entry *msg_entry = malloc(sizeof(*msg_entry));
+		msg_entry = malloc(sizeof(*msg_entry));
+		mem_mgmt_flag |= MSG_ENTRY;
 		*msg_entry = (struct Ring_Entry) {
 			.data = buf,
 			.flags = RE_DYNAMIC | RE_DATA_DYNAMIC,
 			.client_fd = a->conn_fd,
 			.client_name = client_name,
 		};
-		ring_enqueue(&message_queue.task_ring, msg_entry);
+		if (ring_enqueue(&message_queue.task_ring, msg_entry)) {
+			fprintf(stderr, "ring_enqueue failed\n");
+			goto cleanup;
+		}
+		mem_mgmt_flag &= ~(MSG_ENTRY);
 		buf = NULL; //hand ownership of message buffer to the message_queue
+		mem_mgmt_flag &= ~(BUF);
 		pthread_cond_signal(&message_queue.cond_var);
 		pthread_mutex_unlock(&message_queue.mutex);
 	}
-
-	free(client_name);
-cleanup_all_fds:
-	close(out_fd);
-cleanup_in_fd:
-	close(in_fd);
-cleanup_conn_socket:
-	close(a->conn_fd);
-	free(args);
+cleanup:
+	uint8_t clean_idx = 0x01;
+	while (clean_idx) {
+		switch (clean_idx) {
+		case CLIENT_NAME:
+			if (mem_mgmt_flag & CLIENT_NAME) free(client_name);
+			break;
+		case BUF:
+			if (mem_mgmt_flag & BUF) free (buf);
+			break;
+		case CONN_FD:
+			if (mem_mgmt_flag & CONN_FD) close(a->conn_fd);
+			break;
+		case IN_FD:
+			if (mem_mgmt_flag & IN_FD) close(in_fd);
+			break;
+		case OUT_FD:
+			if (mem_mgmt_flag & OUT_FD) close(out_fd);
+			break;
+		case CONN_IN:
+			if (mem_mgmt_flag & CONN_IN) fclose(conn_in);
+			break;
+		case CONN_OUT:
+			if (mem_mgmt_flag & CONN_OUT) fclose(conn_out);
+			break;
+		case MSG_ENTRY:
+			if (mem_mgmt_flag & MSG_ENTRY) free(msg_entry);
+			break;
+		}
+		clean_idx = clean_idx << 0x01;
+		//using unsigned left shift overflow to abort the while loop
+	}
+	free(a);
 	return NULL;
 }
 
