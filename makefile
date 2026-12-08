@@ -3,12 +3,16 @@ FL=-std=gnu99
 
 all: chat-client chat-server
 
-.PHONY: clean
+.PHONY: clean debug
 clean:
 	rm chat-client chat-server
 
-chat-server:
+debug:
+	$(CC) $(FL) -g -o chat-server server*.c
+	$(CC) $(FL) -g -o chat-client client*.c
+
+chat-server: server*.c
 	$(CC) $(FL) -o chat-server server*.c
 
-chat-client:
+chat-client: client*.c
 	$(CC) $(FL) -o chat-client client*.c

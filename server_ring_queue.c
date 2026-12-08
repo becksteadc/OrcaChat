@@ -1,6 +1,6 @@
 #include "server_ring_queue.h"
 
-void ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
+int ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
 	const size_t end_index = (r->num_stored + r->front) % r->capacity;
 	if (r->num_stored < r->capacity) {
 		r->entries[end_index] = entry;
@@ -9,7 +9,7 @@ void ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
 		struct Ring_Entry **new_array = malloc(sizeof(*new_array) * r->capacity * 2);
 		if (new_array == NULL) {
 			fprintf(stderr, "malloc failed to create a larger ring array\n");
-			return;
+			return 1;
 		}
 		for (size_t i = 0; i < r->capacity; ++i) {
 			new_array[i] = r->entries[i];
@@ -20,7 +20,7 @@ void ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
 		r->capacity *= 2;
 		r->entries[(r->num_stored + r->front) % r->capacity] = entry;
 		++(r->num_stored);
-		return;
+		return 0;
 	}
 }
 

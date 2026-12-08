@@ -28,7 +28,7 @@ int main(int argc, char **argv) {
 	struct addrinfo *res;
 	int gai_code = getaddrinfo(argv[1], argv[2], &hints, &res);
 	if (gai_code) {
-		fprintf(stderr, "getaddrinfo failure=%d\n", gai_code);
+		fprintf(stderr, "Failed to get server address information\n");
 		return 1;
 	}
 	struct addrinfo *itr = res;
@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
 		itr = itr->ai_next;
 	}
 	if (conn_res) {
-		fprintf(stderr, "Failed to get server address information\n");
+		fprintf(stderr, "Failed to connect to server\n");
 		return 1;
 	}
 

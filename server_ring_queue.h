@@ -16,6 +16,7 @@
 
 #define RE_STATIC 0x1
 #define RE_DYNAMIC 0x2
+#define RE_DATA_DYNAMIC 0x04
 
 /* [Transient / scratch comment] Uses for the ring in this application:
  * 1: messages added by the client threads into a shared queue for the broadcast thread to
@@ -27,7 +28,8 @@ struct Ring_Entry {
 	uint8_t flags; //8
 	uint8_t reserved; //8
 	uint16_t reserved2; //16
-	int32_t client_fd; //32 Used to identify the client, as a sort of ID
+	int client_fd;
+	char *client_name;
 };
 
 struct Ring {
@@ -48,7 +50,7 @@ struct Queue {
  * ring_dequeue Return Value: 0 on success, nonzero on failure
  * ring_init Return Value: 0 on success, nonzero on failure
  * */
-void ring_enqueue(struct Ring *r, struct Ring_Entry *entry);
+int ring_enqueue(struct Ring *r, struct Ring_Entry *entry);
 int ring_dequeue(struct Ring *r, struct Ring_Entry **entry);
 int ring_init(struct Ring *r, size_t initial_capacity);
 void ring_deinit(struct Ring *r);
