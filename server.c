@@ -79,9 +79,7 @@ int main(int argc, char **argv) {
 		}
 		pthread_t thread;
 		struct Client_Handler_Args *args = malloc(sizeof(*args));
-		// *args = (struct Client_Handler_Args) { .conn_fd = conn_socket };
 		args->conn_fd = conn_socket;
-		//printf("debug: creating thread w/ conn_socket=%d\n", args->conn_fd);
 		pthread_create(&thread, NULL, client_handler, args);
 		pthread_detach(thread);
 	}
@@ -105,26 +103,18 @@ void *broadcast_routine(void *args) {
 	pthread_mutex_lock(&message_queue.mutex);
 	while (1) {
 		while (message_queue.task_ring.num_stored < 1) {
-			pthread_cond_wait(&message_queue.cond_var,
-				&message_queue.mutex);
+			pthread_cond_wait(&message_queue.cond_var, &message_queue.mutex);
 		}
-		//printf("debug: broadcast thread woke up\n");
 		struct Ring_Entry *entry;
 		if (ring_dequeue(&message_queue.task_ring, &entry)) {
 			fprintf(stderr, "message queue was unexpectedly empty\n");
+			continue;
 		}
-
-		//XXX todo broadcast the entry message to all clients other than
-		//the sender.
 
 		struct Client_Reg_Entry *client = client_registry.head;
 		while (client) {
-			if (client->client_sockfd == entry->client_fd) {
-				printf("debug: skipping: cl: %d entry: %d\n",
-					client->client_sockfd, entry->client_fd);
-			}
+			if (client->client_sockfd == entry->client_fd) { } //skip
 			else {
-				printf("debug: sending msg to cl %d\n", client->client_sockfd);
 				fprintf(client->send_stream, "%s: %s",
 					entry->client_name, entry->data);
 				fflush(client->send_stream);
@@ -182,12 +172,10 @@ void *client_handler(void *args) {
 		free(client_name);
 	}
 	client_name[bytes_read-1] = '\0';
-	//printf("%s joined\n", client_name); //XXX debug
 
 	if (client_register(conn_out, a->conn_fd, client_name))
 		fprintf(stderr, "client_register() failed unexpectedly.\n");
 
-	//TODO -- Complete function
 	while(1) {
 		ssize_t b_read = getline(&buf, &buf_len, conn_in);
 		if (b_read == -1) {
@@ -201,8 +189,6 @@ void *client_handler(void *args) {
 			free(client_name);
 			goto cleanup_conn_socket;
 		}
-		//TODO add received message to shared broadcast queue
-		//XXX DEBUG: printf("%s: %s\n", client_name, buf);
 		pthread_mutex_lock(&message_queue.mutex);
 		struct Ring_Entry *msg_entry = malloc(sizeof(*msg_entry));
 		*msg_entry = (struct Ring_Entry) {

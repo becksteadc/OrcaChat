@@ -26,7 +26,6 @@ int client_register(FILE *send_stream, int sockfd, char *client_name) {
 		client_registry.tail = entry;
 		goto return_success;
 	} else if (client_registry.tail == NULL) {
-		//fprintf(stderr, "client_registry.tail was null unexpectedly.\n");
 		goto return_failure;
 	}
 	client_registry.tail->next = entry;
@@ -43,7 +42,6 @@ return_success: //hack: retval is initialized to zero, so no need to change.
 /* defun client_unregister
  * Return values: 0 for success, nonzero for failure (e.g. the requested client sockfd
  * was not found in the registry list.)
- *
  * */
 int client_unregister(int sockfd) {
 	int retval = 0;
@@ -69,7 +67,6 @@ int client_unregister(int sockfd) {
 	}
 return_failure:
 	retval = 1;
-	//fprintf(stderr, "unregistering a client failed.\n");
 return_success:
 	pthread_mutex_unlock(&client_registry.mutex);
 	return retval;
