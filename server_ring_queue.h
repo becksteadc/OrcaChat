@@ -29,6 +29,7 @@ struct Ring_Entry {
 	uint8_t reserved; //8
 	uint16_t reserved2; //16
 	int client_fd;
+	FILE *client_stream;
 	char *client_name;
 };
 
@@ -42,7 +43,7 @@ struct Ring {
 struct Queue {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond_var;
-	_Bool closed;
+	bool closed;
 	struct Ring task_ring; //Protected by mutex
 };
 

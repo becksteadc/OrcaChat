@@ -24,6 +24,7 @@ struct C_Reg_Table {
 };
 struct Client_Reg_Entry {
 	int client_sockfd;
+	char *client_name;
 	struct Client_Reg_Entry *next;
 	FILE *send_stream;
 };

@@ -14,6 +14,7 @@ int client_register(FILE *send_stream, int sockfd, char *client_name) {
 	int retval = 0;
 	struct Client_Reg_Entry *entry = malloc(sizeof(*entry));
 	*entry = (struct Client_Reg_Entry) {
+		.client_name = client_name,
 		.send_stream = send_stream,
 		.client_sockfd = sockfd,
 		.next = NULL,

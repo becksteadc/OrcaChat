@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <pthread.h>
+#include "net_utils.h"
 
 struct Receiver_Args {
 	int socket;
@@ -35,25 +36,19 @@ int main(int argc, char **argv) {
 	int conn_res = -1;
 	while (itr) {
 		conn_res = connect(soc, itr->ai_addr, itr->ai_addrlen);
-		if (!conn_res) break;
+		if (conn_res == 0) break;
 		itr = itr->ai_next;
 	}
 	if (conn_res) {
 		fprintf(stderr, "Failed to connect to server\n");
 		return 1;
 	}
+	freeaddrinfo(res);
 
 	size_t name_len = strlen(argv[3]);
-	ssize_t written = 0;
-	while (name_len - written > 0) {
-		ssize_t write_res = write(soc, argv[3] + written, name_len - written);
-		if (write_res == -1) {
-			fprintf(stderr, "Error writing display name to socket\n");
-			break;
-		}
-		else {
-			written += write_res;
-		}
+	if (fullSend(soc, argv[3], name_len)) {
+		fprintf(stderr, "Failed to send display name to server\n");
+		abort();
 	}
 	if (write(soc, "\n", 1) != 1) {
 		fprintf(stderr, "Failed to write newline after display name\n");
@@ -64,7 +59,10 @@ int main(int argc, char **argv) {
 	struct Receiver_Args r_args = {
 		.socket = soc
 	};
-	pthread_create(&receiver_thread, NULL, receiver_routine, &r_args);
+	if (pthread_create(&receiver_thread, NULL, receiver_routine, &r_args)) {
+		fprintf(stderr, "Failed to create receiver thread\n");
+		return 1;
+	}
 
 	size_t buflen = 2048;
 	char *buf = malloc(sizeof(*buf) * buflen);
@@ -74,14 +72,9 @@ int main(int argc, char **argv) {
 			fprintf(stderr, "getline() in sender failed\n");
 			return 1;
 		}
-		ssize_t b_written = 0;
-		while (b_read - b_written > 0) {
-			ssize_t tmp = write(soc, buf, b_read);
-			if (tmp == -1) {
-				fprintf(stderr, "write() failed in sender\n");
-				return 1;
-			}
-			b_written += tmp;
+		if (fullSend(soc, buf, b_read)) {
+			fprintf(stderr, "Failed to send message.\n");
+			abort();
 		}
 
 	}
@@ -108,3 +101,4 @@ void *receiver_routine(void *args) {
 		}
 	}
 }
+

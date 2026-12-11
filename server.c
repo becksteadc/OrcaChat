@@ -35,17 +35,37 @@
 #include <unistd.h>
 #include <pthread.h>
 #include <errno.h>
+#include <string.h>
 
 #include "server_ring_queue.h"
 #include "server_registry.h"
 
 void *broadcast_routine(void *args);
+void send_client_names(FILE *client);
+enum cmds_enums parse_cmds(char *cmd);
 
 struct Queue message_queue;
 
 struct Client_Handler_Args {
 	int conn_fd;
 };
+
+enum cmds_enums {
+	CMD_LIST,
+	CMD_ORCA,
+	CMD_NONE
+};
+
+enum cmds_enums parse_cmds(char *cmd){
+	if(strncmp(cmd, "--list", strlen("--list")) == 0){
+		return CMD_LIST;
+	}
+	if(strncmp(cmd, "--orca", strlen("--orca")) == 0){
+		return CMD_ORCA;
+	}
+	return CMD_NONE;
+}
+
 #define CLIENT_BUFFER_LEN 4096
 
 /* fn setup_listener
@@ -76,6 +96,7 @@ int main(int argc, char **argv) {
 		int conn_socket = accept(listen_socket, NULL, NULL);
 		if (conn_socket <= -1) {
 			fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
+			continue;
 		}
 		pthread_t thread;
 		struct Client_Handler_Args *args = malloc(sizeof(*args));
@@ -109,6 +130,12 @@ void *broadcast_routine(void *args) {
 		if (ring_dequeue(&message_queue.task_ring, &entry)) {
 			fprintf(stderr, "message queue was unexpectedly empty\n");
 			continue;
+		}
+
+		switch(parse_cmds(entry->data)){
+		case CMD_LIST:
+			send_client_names(entry->client_stream);
+			break;
 		}
 
 		struct Client_Reg_Entry *client = client_registry.head;
@@ -222,6 +249,7 @@ void *client_handler(void *args) {
 			.flags = RE_DYNAMIC | RE_DATA_DYNAMIC,
 			.client_fd = a->conn_fd,
 			.client_name = client_name,
+			.client_stream = conn_out
 		};
 		if (ring_enqueue(&message_queue.task_ring, msg_entry)) {
 			fprintf(stderr, "ring_enqueue failed\n");
@@ -233,15 +261,17 @@ void *client_handler(void *args) {
 		pthread_cond_signal(&message_queue.cond_var);
 		pthread_mutex_unlock(&message_queue.mutex);
 	}
+
 cleanup:
 	uint8_t clean_idx = 0x01;
+	client_unregister(a->conn_fd);
 	while (clean_idx) {
 		switch (clean_idx) {
 		case CLIENT_NAME:
 			if (mem_mgmt_flag & CLIENT_NAME) free(client_name);
 			break;
 		case BUF:
-			if (mem_mgmt_flag & BUF) free (buf);
+			if (mem_mgmt_flag & BUF) free(buf);
 			break;
 		case CONN_FD:
 			if (mem_mgmt_flag & CONN_FD) close(a->conn_fd);
@@ -267,6 +297,21 @@ cleanup:
 	}
 	free(a);
 	return NULL;
+}
+
+/*
+ * defun send_client_names
+ * */
+
+void send_client_names(FILE *client){
+	pthread_mutex_lock(&client_registry.mutex);
+	struct Client_Reg_Entry *client_entry = client_registry.head;
+	while(client_entry != NULL){
+		fprintf(client, "Name: %s\n", client_entry->client_name);
+		client_entry = client_entry->next;
+	}
+	fflush(client);
+	pthread_mutex_unlock(&client_registry.mutex);
 }
 
 /* defun setup_listener */
