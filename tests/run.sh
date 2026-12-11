@@ -18,24 +18,24 @@ echo "-----------------------------"
 # Make sure stdout and stderr are initially line-buffered, even if redirected
 # to a pipe for unit tests
 echo -e "#include <stdio.h>\nvoid __attribute__((constructor)) setlinebuffering(void) {setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IOLBF, 0);}" > .stdbuffering.c
-gcc -g -std=gnu99 -o "$server_exe_name" server*.c .stdbuffering.c
+gcc -g -std=gnu23 -o "$server_exe_name" server*.c net_utils.c .stdbuffering.c
 rm -f .stdbuffering.c
 if [[ "$?" != 0 ]]
 then
 	echo
-	echo "Error: Failed to build server program via \`gcc -g -lpthread -std=gnu99 -o "$server_exe_name" server*.c\`"
+	echo "Error: Failed to build server program via \`gcc -g -lpthread -std=gnu23 -o "$server_exe_name" server*.c\`"
 	exit 1
 fi
 
 # Make sure stdout and stderr are initially line-buffered, even if redirected
 # to a pipe for unit tests
 echo -e "#include <stdio.h>\nvoid __attribute__((constructor)) setlinebuffering(void) {setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IOLBF, 0);}" > .stdbuffering.c
-gcc -g -std=gnu99 -o "$client_exe_name" client*.c .stdbuffering.c
+gcc -g -std=gnu23 -o "$client_exe_name" client*.c net_utils.c .stdbuffering.c
 rm -f .stdbuffering.c
 if [[ "$?" != 0 ]]
 then
 	echo
-	echo "Error: Failed to build client program via \`gcc -g -lpthread -std=gnu99 -o "$client_exe_name" client*.c\`"
+	echo "Error: Failed to build client program via \`gcc -g -lpthread -std=gnu23 -o "$client_exe_name" client*.c\`"
 	exit 1
 fi
 
@@ -45,7 +45,7 @@ echo
 echo "--------------"
 echo "Building tests"
 echo "--------------"
-gcc -std=gnu99 ${TESTING_EXPORT_FORMAT_MACRO} -I tests/include -I ./ -o tests/bin/c-tests tests/src/*.c
+gcc -std=gnu23 ${TESTING_EXPORT_FORMAT_MACRO} -I tests/include -I ./ -o tests/bin/c-tests tests/src/*.c
 
 # Run tests
 echo
