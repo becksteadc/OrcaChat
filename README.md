@@ -25,10 +25,17 @@ implementation for the client registry, if a more elegant data structure can be 
 - Replace the existing IO with an io_uring implementation.
 - Add basic encryption? (farfetched?)
 - Add client authentication?
+    - Profiles + logins
 - Move away from the required text-over-TCP protocol (it had to be able to interoperate
 with e.g. netcat, or other students' submissions) and implement a proper protocol.
 - Add IPv6 support.
 - Add meta commands, sort of like IRC?
+    - Who is online command
+    - Server CLI
+        - Admin commands (/kick users)
+        - Keep logs
+
+
 - Private chats between online users, or channels of a sort?
 - Stored message history? (Server side, or client-side like IRC?)
 - ...at this point, it might be cool to look at the IRC specification and see how hard it would
