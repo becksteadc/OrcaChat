@@ -1,5 +1,5 @@
 CC=gcc
-FL=-std=gnu99
+FL=-std=gnu23
 
 all: chat-client chat-server
 

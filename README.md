@@ -1,4 +1,41 @@
-# Assignment: Chat Room
+# Programmer's note:
+*This project began as an assignment for Operating Systems I, Fall 2026.*
+*The requirements for that assignment are below, to explain somewhat why
+some choices were made the way they were.*
+*Notable are these:*
+
+- The class limited use to the --std=gnu99 standard. It makes sense for an OS I
+college course where the most important thing is teaching the foundations of C,
+but it did mean some of the newer C standard features were not available. This
+will be changed going forward, and the project will be updated to the (beautiful,
+heretical, modern) C23
+- The assignment allowed for a disregard of graceful termination and error handling
+in many paths. This will be corrected somewhat over time.
+- The Engineering servers, and Gradescope docker image, disable io_uring for security
+hardening. This was obviously a massive rain-on-the-parade moment when I wanted to finally
+try my hand at that interface, and realized I couldn't.
+- I had rather limited time to work on the assignment, so I made a fair amount of
+lazy choices I'm not altogether pleased with: overreliance on the convenience of
+dynamic memory in too many places being one. I would like to curb the allocations
+somewhat where possible going forward. (e.g. shifting away from the linked list
+implementation for the client registry, if a more elegant data structure can be found.
+
+## Directions and ideas (tentative)
+- Clean the architecture up, adding in much-needed safety and graceful termination.
+- Replace the existing IO with an io_uring implementation.
+- Add basic encryption? (farfetched?)
+- Add client authentication?
+- Move away from the required text-over-TCP protocol (it had to be able to interoperate
+with e.g. netcat, or other students' submissions) and implement a proper protocol.
+- Add IPv6 support.
+- Add meta commands, sort of like IRC?
+- Private chats between online users, or channels of a sort?
+- Stored message history? (Server side, or client-side like IRC?)
+- ...at this point, it might be cool to look at the IRC specification and see how hard it would
+be to transform this into something compliant.
+
+
+# Assignment: Chat Room (Original Assignment Instructions)
 
 In this assignment, you'll write a live, client/server chat room application
 over TCP+IP using BSD sockets.
