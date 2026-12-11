@@ -12,7 +12,7 @@ debug:
 	$(CC) $(FL) -g -o chat-client client*.c
 
 chat-server: server*.c
-	$(CC) $(FL) -o chat-server server*.c
+	$(CC) $(FL) -o chat-server server*.c net_utils.c
 
 chat-client: client*.c
-	$(CC) $(FL) -o chat-client client*.c
+	$(CC) $(FL) -o chat-client client*.c net_utils.c
