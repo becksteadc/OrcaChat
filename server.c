@@ -36,6 +36,7 @@
 #include <pthread.h>
 #include <errno.h>
 #include <string.h>
+#include <fcntl.h>
 
 #include "server_ring_queue.h"
 #include "server_registry.h"
@@ -43,6 +44,8 @@
 void *broadcast_routine(void *args);
 void send_client_names(FILE *client);
 enum cmds_enums parse_cmds(char *cmd);
+enum cmds_enums_server parse_cmds_server(char *cmd);
+void *cli_routine(void *args);
 
 struct Queue message_queue;
 
@@ -56,6 +59,19 @@ enum cmds_enums {
 	CMD_NONE
 };
 
+enum cmds_enums_server {
+    SCMD_QUIT,
+	SCMD_NONE
+};
+
+enum cmds_enums_server parse_cmds_server(char *cmd){
+	if(strncmp(cmd, "--quit", strlen("--quit")) == 0){
+		return SCMD_QUIT;
+	}
+    return SCMD_NONE;
+
+}
+
 enum cmds_enums parse_cmds(char *cmd){
 	if(strncmp(cmd, "--list", strlen("--list")) == 0){
 		return CMD_LIST;
@@ -64,6 +80,27 @@ enum cmds_enums parse_cmds(char *cmd){
 		return CMD_ORCA;
 	}
 	return CMD_NONE;
+}
+
+/*
+ * defun cli_routine
+ * */
+void *cli_routine(void *args){
+    while(true){
+        char *buf = NULL;
+        size_t n = 1024;
+        getline(&buf, &n, stdin);
+        enum cmds_enums_server cmd = parse_cmds_server(buf);
+        switch(cmd){
+        case SCMD_QUIT:
+            pthread_mutex_lock(&message_queue.mutex);
+            message_queue.closed = true;
+            pthread_cond_signal(&message_queue.cond_var);
+            pthread_mutex_unlock(&message_queue.mutex);
+            return nullptr;
+        }
+        
+    }
 }
 
 #define CLIENT_BUFFER_LEN 4096
@@ -88,14 +125,25 @@ int main(int argc, char **argv) {
 	int listen_socket;
 	uint16_t port = atoi(argv[1]);
 	if (setup_listener(&listen_socket, port)) return 1;
+    int sock_flags = fcntl(listen_socket, F_GETFL);
+    sock_flags |= O_NONBLOCK;
+    fcntl(listen_socket, F_SETFL, sock_flags);
 	queue_init(&message_queue);
 	pthread_t broadcast_thread;
+	pthread_t cli_thread;
 	pthread_create(&broadcast_thread, NULL, broadcast_routine, NULL);
+	pthread_create(&cli_thread, NULL, cli_routine, NULL);
 
 	while (1) {
+        pthread_mutex_lock(&message_queue.mutex);
+        if(message_queue.closed == true){
+            break;
+        }
+        pthread_mutex_unlock(&message_queue.mutex);
 		int conn_socket = accept(listen_socket, NULL, NULL);
 		if (conn_socket <= -1) {
-			fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
+            if (errno == EWOULDBLOCK || errno == EAGAIN) sleep(1);
+            else fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
 			continue;
 		}
 		pthread_t thread;
@@ -108,6 +156,7 @@ int main(int argc, char **argv) {
 
 	//For now... [[unreachable]] (no graceful termination.
 	pthread_join(broadcast_thread, NULL);
+	pthread_join(cli_thread, NULL);
 	queue_deinit(&message_queue);
 	close(listen_socket);
 }
@@ -124,6 +173,10 @@ void *broadcast_routine(void *args) {
 	pthread_mutex_lock(&message_queue.mutex);
 	while (1) {
 		while (message_queue.task_ring.num_stored < 1) {
+            if(message_queue.closed == true){
+                pthread_mutex_unlock(&message_queue.mutex);
+                return nullptr;
+            }
 			pthread_cond_wait(&message_queue.cond_var, &message_queue.mutex);
 		}
 		struct Ring_Entry *entry;
@@ -238,10 +291,14 @@ void *client_handler(void *args) {
 				fprintf(stderr, "eof on stream is set\n");
 			}
 			fprintf(stderr, "Breaking from user: <%s>'s client loop\n", client_name);
-			//free(client_name);
 			goto cleanup;
 		}
 		pthread_mutex_lock(&message_queue.mutex);
+        if (message_queue.closed == true) {
+            pthread_mutex_unlock(&message_queue.mutex);
+            fprintf(stderr, "orca\n");
+            goto cleanup;
+        }
 		msg_entry = malloc(sizeof(*msg_entry));
 		mem_mgmt_flag |= MSG_ENTRY;
 		*msg_entry = (struct Ring_Entry) {
