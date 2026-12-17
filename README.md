@@ -32,6 +32,7 @@ with e.g. netcat, or other students' submissions) and implement a proper protoco
 - Add meta commands, sort of like IRC?
     - Who is online command
     - Server CLI
+        - IN PROGRESS OF GRACEFUL SHUTDOWN!!!!!! 12/16/26
         - Admin commands (/kick users)
         - Keep logs
 
