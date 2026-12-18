@@ -1,30 +1,5 @@
 /* Simple TCP chat room server.
  * Operating Systems I, OSU Fall 2026
- *
- * Program plan:
- * 1. Create listening socket infrastructure.
- * 2. Implement mechanisms for accept multithreading: one thread per client.
- * 3. Implement broadcasting thread, which will send messages received from 
- *    a user to all other users. This will use the ring queue structures I've
- *    included.
- * 4. Implement client barebones to test server implementation.
- *
- * Current step: 2
- *
- * Some transient notes:
- * - Need to set up the ring buffer / queue mechanism so that the client threads
- *   can append in received messages, that are then picked up by the broadcasting
- *   thread and sent out to all *other* client threads.
- *   - This means there needs to be some sort of identification in the queue entry of
- *   which thread sent out the message, so it doesn't receive it again.
- * - Don't have to make it terribly robust, just have the broadcast thread loop over
- *   the queue entries and send them out. Queue is, of course, protected by a mutex.
- *
- * [On the problem of needing client IDs...]
- * - What if you just use the file descriptor number for the client connection socket?
- *   That's guaranteed to be unique for each client, and it's just an integer which
- *   you can compare.
- *
  */
 
 #include <sys/socket.h>
@@ -154,7 +129,6 @@ int main(int argc, char **argv) {
 	}
 
 
-	//For now... [[unreachable]] (no graceful termination.
 	pthread_join(broadcast_thread, NULL);
 	pthread_join(cli_thread, NULL);
 	queue_deinit(&message_queue);
@@ -210,7 +184,7 @@ void *broadcast_routine(void *args) {
 	pthread_mutex_unlock(&message_queue.mutex);
 }
 
-/* defun client_handler 
+/* defun client_handler
  * Note: it could be more memory-efficient to use dynamically sized buffers for
  * the client_name, in exchange for slower performance.
  * @assumption: MAX_NAME_LEN <= CLIENT_BUFFER_LEN
@@ -358,8 +332,9 @@ cleanup:
 
 /*
  * defun send_client_names
+ * Sends a list of all the attached client names to a given client.
+ * (In response to a command from that client)
  * */
-
 void send_client_names(FILE *client){
 	pthread_mutex_lock(&client_registry.mutex);
 	struct Client_Reg_Entry *client_entry = client_registry.head;
@@ -371,7 +346,10 @@ void send_client_names(FILE *client){
 	pthread_mutex_unlock(&client_registry.mutex);
 }
 
-/* defun setup_listener */
+/* defun setup_listener
+ * A simple convenience function that serves only to set the server's listener
+ * socket up initially. Called once in the program, and not exported (static).
+ * */
 static int setup_listener(int *listener, uint16_t port) {
 	*listener = socket(AF_INET, SOCK_STREAM, 0);
 	if (*listener == -1) {
