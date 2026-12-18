@@ -2,60 +2,66 @@
  * Operating Systems I, OSU Fall 2026
  */
 
-#include <sys/socket.h>
 #include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <stdint.h>
-#include <unistd.h>
-#include <pthread.h>
-#include <errno.h>
 #include <string.h>
-#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
-#include "server_ring_queue.h"
+#include "server_commands.h"
 #include "server_registry.h"
+#include "server_ring_queue.h"
+
+#define CLIENT_BUFFER_LEN 4096
 
 void *broadcast_routine(void *args);
-void send_client_names(FILE *client);
-enum cmds_enums parse_cmds(char *cmd);
-enum cmds_enums_server parse_cmds_server(char *cmd);
+void *client_handler(void *);
 void *cli_routine(void *args);
+void send_client_names(FILE *client);
+static int setup_listener(int *listener, uint16_t port);
 
+/*
+ * fn broadcast_routine
+ * This function is the thread routine for the broadcast thread, whose purpose is to
+ * consume messages entered by the client threads into the message_queue, and broadcast
+ * these messages to all clients _other_ than the one that sent the message.
+ *
+ * fn client_handler
+ * Thread routine to handle an incoming client connection. Detached from the
+ * main kernel thread by the main function.
+ *
+ * fn cli_routine
+ * Reads from the server's stdin for server admin commands.
+ *
+ * fn send_client_names
+ * Sends a list of all the attached client names to a given client.
+ * (In response to a command from that client)
+ *
+ * fn setup_listener
+ * Boilerplate factoring function to reduce the size of main for easier reading.
+ * Creates a socket, binds it to all interfaces, and sets it to listen.
+ *
+ * */
+
+
+/* var message_queue
+ * A rather core global part of the program. This shared message queue is the
+ * main link between the client_handler threads, and the broadcast_routine.
+ * Every client thread copies messages into this queue, and the broadcast
+ * routine consumes them and sends them out to all other connected clients.
+ *
+ * The definition for struct Queue is in server_ring_queue.h
+ */
 struct Queue message_queue;
 
 struct Client_Handler_Args {
 	int conn_fd;
 };
-
-enum cmds_enums {
-	CMD_LIST,
-	CMD_ORCA,
-	CMD_NONE
-};
-
-enum cmds_enums_server {
-    SCMD_QUIT,
-	SCMD_NONE
-};
-
-enum cmds_enums_server parse_cmds_server(char *cmd){
-	if(strncmp(cmd, "--quit", strlen("--quit")) == 0){
-		return SCMD_QUIT;
-	}
-    return SCMD_NONE;
-
-}
-
-enum cmds_enums parse_cmds(char *cmd){
-	if(strncmp(cmd, "--list", strlen("--list")) == 0){
-		return CMD_LIST;
-	}
-	if(strncmp(cmd, "--orca", strlen("--orca")) == 0){
-		return CMD_ORCA;
-	}
-	return CMD_NONE;
-}
 
 /*
  * defun cli_routine
@@ -77,20 +83,6 @@ void *cli_routine(void *args){
         
     }
 }
-
-#define CLIENT_BUFFER_LEN 4096
-
-/* fn setup_listener
- * Boilerplate factoring function to reduce the size of main for easier reading.
- * Creates a socket, binds it to all interfaces, and sets it to listen.
- * */
-static int setup_listener(int *listener, uint16_t port);
-/* fn client_handler
- * Thread routine to handle an incoming client connection. Detached from the
- * main kernel thread by the main function.
- * */
-void *client_handler(void *);
-
 /* defun main */
 int main(int argc, char **argv) {
 	if (argc != 2) {
@@ -100,9 +92,9 @@ int main(int argc, char **argv) {
 	int listen_socket;
 	uint16_t port = atoi(argv[1]);
 	if (setup_listener(&listen_socket, port)) return 1;
-    int sock_flags = fcntl(listen_socket, F_GETFL);
-    sock_flags |= O_NONBLOCK;
-    fcntl(listen_socket, F_SETFL, sock_flags);
+	int sock_flags = fcntl(listen_socket, F_GETFL);
+	sock_flags |= O_NONBLOCK;
+	fcntl(listen_socket, F_SETFL, sock_flags);
 	queue_init(&message_queue);
 	pthread_t broadcast_thread;
 	pthread_t cli_thread;
@@ -136,10 +128,6 @@ int main(int argc, char **argv) {
 }
 
 /* defun broadcast_routine
- * This function is the thread routine for the broadcast thread, whose purpose is to
- * consume messages entered by the client threads into the message_queue, and broadcast
- * these messages to all clients _other_ than the one that sent the message.
- * 
  * Note that despite accepting a void *args, it does not use any arguments, so args
  * is currently set to NULL.
  * */
@@ -147,10 +135,10 @@ void *broadcast_routine(void *args) {
 	pthread_mutex_lock(&message_queue.mutex);
 	while (1) {
 		while (message_queue.task_ring.num_stored < 1) {
-            if(message_queue.closed == true){
-                pthread_mutex_unlock(&message_queue.mutex);
-                return nullptr;
-            }
+			if(message_queue.closed == true){
+				pthread_mutex_unlock(&message_queue.mutex);
+				return nullptr;
+			}
 			pthread_cond_wait(&message_queue.cond_var, &message_queue.mutex);
 		}
 		struct Ring_Entry *entry;
@@ -162,6 +150,9 @@ void *broadcast_routine(void *args) {
 		switch(parse_cmds(entry->data)){
 		case CMD_LIST:
 			send_client_names(entry->client_stream);
+			break;
+		default:
+			fprintf(stderr, "Unimplemented command\n");
 			break;
 		}
 
@@ -332,8 +323,6 @@ cleanup:
 
 /*
  * defun send_client_names
- * Sends a list of all the attached client names to a given client.
- * (In response to a command from that client)
  * */
 void send_client_names(FILE *client){
 	pthread_mutex_lock(&client_registry.mutex);
