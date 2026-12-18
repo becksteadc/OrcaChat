@@ -59,7 +59,7 @@ int main(int argc, char **argv) {
 	struct Receiver_Args r_args = {
 		.socket = soc
 	};
-	if (pthread_create(&receiver_thread, NULL, receiver_routine, &r_args)) {
+	if (pthread_create(&receiver_thread, nullptr, receiver_routine, &r_args)) {
 		fprintf(stderr, "Failed to create receiver thread\n");
 		return 1;
 	}

@@ -1,8 +1,8 @@
 #include "server_registry.h"
 
 struct C_Reg_Table client_registry = {
-	.head = NULL,
-	.tail = NULL,
+	.head = nullptr,
+	.tail = nullptr,
 	.mutex = PTHREAD_MUTEX_INITIALIZER,
 };
 /* defun client_register
@@ -17,16 +17,16 @@ int client_register(FILE *send_stream, int sockfd, char *client_name) {
 		.client_name = client_name,
 		.send_stream = send_stream,
 		.client_sockfd = sockfd,
-		.next = NULL,
+		.next = nullptr,
 	};
 
 	pthread_mutex_lock(&client_registry.mutex);
 
-	if (client_registry.head == NULL) {
+	if (client_registry.head == nullptr) {
 		client_registry.head = entry;
 		client_registry.tail = entry;
 		goto return_success;
-	} else if (client_registry.tail == NULL) {
+	} else if (client_registry.tail == nullptr) {
 		goto return_failure;
 	}
 	client_registry.tail->next = entry;
@@ -47,15 +47,15 @@ return_success: //hack: retval is initialized to zero, so no need to change.
 int client_unregister(int sockfd) {
 	int retval = 0;
 	pthread_mutex_lock(&client_registry.mutex);
-	if (client_registry.head == NULL) goto return_failure;
+	if (client_registry.head == nullptr) goto return_failure;
 	struct Client_Reg_Entry *itr = client_registry.head;
-	struct Client_Reg_Entry *prev = NULL;
+	struct Client_Reg_Entry *prev = nullptr;
 	while (itr) {
 		if (itr->client_sockfd == sockfd) {
-			if (prev == NULL) {
+			if (prev == nullptr) {
 				client_registry.head = itr->next;
-				if (itr->next == NULL)
-					client_registry.tail = NULL;
+				if (itr->next == nullptr)
+					client_registry.tail = nullptr;
 			} else {
 				prev->next = itr->next;
 			}

@@ -68,7 +68,7 @@ struct Client_Handler_Args {
  * */
 void *cli_routine(void *args){
     while(true){
-        char *buf = NULL;
+        char *buf = nullptr;
         size_t n = 1024;
         getline(&buf, &n, stdin);
         enum cmds_enums_server cmd = parse_cmds_server(buf);
@@ -98,8 +98,8 @@ int main(int argc, char **argv) {
 	queue_init(&message_queue);
 	pthread_t broadcast_thread;
 	pthread_t cli_thread;
-	pthread_create(&broadcast_thread, NULL, broadcast_routine, NULL);
-	pthread_create(&cli_thread, NULL, cli_routine, NULL);
+	pthread_create(&broadcast_thread, nullptr, broadcast_routine, nullptr);
+	pthread_create(&cli_thread, nullptr, cli_routine, nullptr);
 
 	while (1) {
         pthread_mutex_lock(&message_queue.mutex);
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
             break;
         }
         pthread_mutex_unlock(&message_queue.mutex);
-		int conn_socket = accept(listen_socket, NULL, NULL);
+		int conn_socket = accept(listen_socket, nullptr, nullptr);
 		if (conn_socket <= -1) {
             if (errno == EWOULDBLOCK || errno == EAGAIN) sleep(1);
             else fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
@@ -116,20 +116,20 @@ int main(int argc, char **argv) {
 		pthread_t thread;
 		struct Client_Handler_Args *args = malloc(sizeof(*args));
 		args->conn_fd = conn_socket;
-		pthread_create(&thread, NULL, client_handler, args);
+		pthread_create(&thread, nullptr, client_handler, args);
 		pthread_detach(thread);
 	}
 
 
-	pthread_join(broadcast_thread, NULL);
-	pthread_join(cli_thread, NULL);
+	pthread_join(broadcast_thread, nullptr);
+	pthread_join(cli_thread, nullptr);
 	queue_deinit(&message_queue);
 	close(listen_socket);
 }
 
 /* defun broadcast_routine
  * Note that despite accepting a void *args, it does not use any arguments, so args
- * is currently set to NULL.
+ * is currently set to nullptr.
  * */
 void *broadcast_routine(void *args) {
 	pthread_mutex_lock(&message_queue.mutex);
@@ -200,7 +200,7 @@ void *client_handler(void *args) {
 	size_t name_len = 64;
 	ssize_t buf_len = 256;
 	ssize_t bytes_read = 0;
-	struct Ring_Entry *msg_entry = NULL;
+	struct Ring_Entry *msg_entry = nullptr;
 
 	char *client_name = malloc(name_len * sizeof(*client_name));
 	mem_mgmt_flag |= CLIENT_NAME;
@@ -278,7 +278,7 @@ void *client_handler(void *args) {
 			goto cleanup;
 		}
 		mem_mgmt_flag &= ~(MSG_ENTRY);
-		buf = NULL; //hand ownership of message buffer to the message_queue
+		buf = nullptr; //hand ownership of message buffer to the message_queue
 		mem_mgmt_flag &= ~(BUF);
 		pthread_cond_signal(&message_queue.cond_var);
 		pthread_mutex_unlock(&message_queue.mutex);
@@ -318,7 +318,7 @@ cleanup:
 		//using unsigned left shift overflow to abort the while loop
 	}
 	free(a);
-	return NULL;
+	return nullptr;
 }
 
 /*
@@ -327,7 +327,7 @@ cleanup:
 void send_client_names(FILE *client){
 	pthread_mutex_lock(&client_registry.mutex);
 	struct Client_Reg_Entry *client_entry = client_registry.head;
-	while(client_entry != NULL){
+	while(client_entry != nullptr){
 		fprintf(client, "Name: %s\n", client_entry->client_name);
 		client_entry = client_entry->next;
 	}

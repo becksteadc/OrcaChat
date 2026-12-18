@@ -7,7 +7,7 @@ int ring_enqueue(struct Ring *r, struct Ring_Entry *entry) {
 		++(r->num_stored);
 	} else {
 		struct Ring_Entry **new_array = malloc(sizeof(*new_array) * r->capacity * 2);
-		if (new_array == NULL) {
+		if (new_array == nullptr) {
 			fprintf(stderr, "malloc failed to create a larger ring array\n");
 			return 1;
 		}
@@ -41,7 +41,7 @@ int ring_init(struct Ring *r, size_t initial_capacity) {
 		.front = 0,
 		.num_stored = 0,
 	};
-	if (r->entries == NULL) return 1;
+	if (r->entries == nullptr) return 1;
 	else return 0;
 }
 
@@ -51,8 +51,8 @@ void ring_deinit(struct Ring *r) {
 
 #define STARTING_CAPACITY 16
 void queue_init(struct Queue *q) {
-	pthread_mutex_init(&(q->mutex), NULL);
-	if (pthread_cond_init(&(q->cond_var), NULL)) {
+	pthread_mutex_init(&(q->mutex), nullptr);
+	if (pthread_cond_init(&(q->cond_var), nullptr)) {
 		fprintf(stderr, "queue_init could not initialize condition var\n");
 		abort();
 	}
