@@ -8,9 +8,10 @@ struct C_Reg_Table client_registry = {
 /* defun client_register
  * Return Values: 0 on success, 1 on failure.
  * Warning: upon receipt of nonzero return value, the process should likely be aborted.
+ * (Or at least the client thread)
  * This decision is left to the caller.
  * */
-int client_register(FILE *send_stream, int sockfd, char *client_name) {
+int client_register(FILE *send_stream, int sockfd, char *client_name, pthread_t *th) {
 	int retval = 0;
 	struct Client_Reg_Entry *entry = malloc(sizeof(*entry));
 	*entry = (struct Client_Reg_Entry) {
@@ -18,6 +19,7 @@ int client_register(FILE *send_stream, int sockfd, char *client_name) {
 		.send_stream = send_stream,
 		.client_sockfd = sockfd,
 		.next = nullptr,
+		.thread_handle = th,
 	};
 
 	pthread_mutex_lock(&client_registry.mutex);

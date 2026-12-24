@@ -20,7 +20,9 @@
 #define CLIENT_BUFFER_LEN 4096
 
 void *broadcast_routine(void *args);
+void client_cancel_all(void);
 void *client_handler(void *);
+void client_handler_cleanup(void *args);
 void *cli_routine(void *args);
 void send_client_names(FILE *client);
 static int setup_listener(int *listener, uint16_t port);
@@ -31,9 +33,16 @@ static int setup_listener(int *listener, uint16_t port);
  * consume messages entered by the client threads into the message_queue, and broadcast
  * these messages to all clients _other_ than the one that sent the message.
  *
+ * fn client_cancel_all
+ * Send a cancellation request to all connected client threads.
+ *
  * fn client_handler
  * Thread routine to handle an incoming client connection. Detached from the
  * main kernel thread by the main function.
+ *
+ * fn client_handler_cleanup
+ * Registered with pthread_cleanup_push to clean up client threads when they exit.
+ * Handles freeing all dynamically allocated resources currently held by that thread.
  *
  * fn cli_routine
  * Reads from the server's stdin for server admin commands.
@@ -61,23 +70,25 @@ struct Queue message_queue;
 
 struct Client_Handler_Args {
 	int conn_fd;
+	pthread_t *thread_handle;
 };
 
 /*
  * defun cli_routine
  * */
 void *cli_routine(void *args){
-    while(true){
+    while (true) {
         char *buf = nullptr;
-        size_t n = 1024;
+        size_t n = 64;
         getline(&buf, &n, stdin);
         enum cmds_enums_server cmd = parse_cmds_server(buf);
-        switch(cmd){
+        switch (cmd){
         case SCMD_QUIT:
             pthread_mutex_lock(&message_queue.mutex);
             message_queue.closed = true;
             pthread_cond_signal(&message_queue.cond_var);
             pthread_mutex_unlock(&message_queue.mutex);
+	    client_cancel_all();
             return nullptr;
         }
         
@@ -102,22 +113,20 @@ int main(int argc, char **argv) {
 	pthread_create(&cli_thread, nullptr, cli_routine, nullptr);
 
 	while (1) {
-        pthread_mutex_lock(&message_queue.mutex);
-        if(message_queue.closed == true){
-            break;
-        }
-        pthread_mutex_unlock(&message_queue.mutex);
+		pthread_mutex_lock(&message_queue.mutex);
+		if (message_queue.closed == true) break;
+		pthread_mutex_unlock(&message_queue.mutex);
 		int conn_socket = accept(listen_socket, nullptr, nullptr);
 		if (conn_socket <= -1) {
-            if (errno == EWOULDBLOCK || errno == EAGAIN) sleep(1);
-            else fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
+			if (errno == EWOULDBLOCK || errno == EAGAIN) sleep(1);
+			else fprintf(stderr, "debug: Accept error, errno=%d\n", errno);
 			continue;
 		}
-		pthread_t thread;
+		pthread_t *thread = malloc(sizeof(*thread));
 		struct Client_Handler_Args *args = malloc(sizeof(*args));
 		args->conn_fd = conn_socket;
-		pthread_create(&thread, nullptr, client_handler, args);
-		pthread_detach(thread);
+		args->thread_handle = thread;
+		pthread_create(thread, nullptr, client_handler, args);
 	}
 
 
@@ -151,6 +160,8 @@ void *broadcast_routine(void *args) {
 		case CMD_LIST:
 			send_client_names(entry->client_stream);
 			break;
+		case CMD_NONE:
+			break;
 		default:
 			fprintf(stderr, "Unimplemented command\n");
 			break;
@@ -183,142 +194,185 @@ void *broadcast_routine(void *args) {
 #if MAX_NAME_LEN > CLIENT_BUFFER_LEN
 #error "Maximum Name Length cannot be larger than the allowed buffer"
 #endif
+enum client_mem_mgmt_map { //TODO - prefix CMM_ to these enum vals (client_mem_mgmt_)
+	CLIENT_NAME =  0x1,  //1
+	BUF         =  0x2,  //2
+	CONN_FD     =  0x4,  //4
+	IN_FD       =  0x8,  //8
+	OUT_FD      =  0x10, //16
+	CONN_IN     =  0x20, //32
+	CONN_OUT    =  0x40, //64
+	MSG_ENTRY   =  0x80, //128
+};
+struct Client_Handler_Ctx {
+	uint8_t mem_mgmt_flag;
+	char *client_name;
+	char *buf;
+	int conn_fd;
+	int in_fd;
+	int out_fd;
+	FILE *conn_in;
+	FILE *conn_out;
+	struct Ring_Entry *msg_entry;
+	struct Client_Handler_Args *args;
+};
 void *client_handler(void *args) {
-	uint8_t mem_mgmt_flag = 0;
-	enum mem_mgmt_map {
-		CLIENT_NAME = 0x1, //1
-		BUF = 0x2, //2
-		CONN_FD = 0x4, //4
-		IN_FD = 0x8, //8
-		OUT_FD = 0x10, //16
-		CONN_IN = 0x20, //32
-		CONN_OUT = 0x40, //64
-		MSG_ENTRY = 0x80, //128
-	};
-	struct Client_Handler_Args *a = args;
-	mem_mgmt_flag |= CONN_FD; //a->conn_fd file descriptor, passed in as arg.
+	struct Client_Handler_Ctx ctx;
+	ctx.mem_mgmt_flag = 0;
+	pthread_cleanup_push(client_handler_cleanup, &ctx);
+	ctx.args = args;
+	ctx.conn_fd = ctx.args->conn_fd;
+	ctx.mem_mgmt_flag |= CONN_FD; //a->conn_fd file descriptor, passed in as arg.
 	size_t name_len = 64;
 	ssize_t buf_len = 256;
 	ssize_t bytes_read = 0;
 	struct Ring_Entry *msg_entry = nullptr;
 
-	char *client_name = malloc(name_len * sizeof(*client_name));
-	mem_mgmt_flag |= CLIENT_NAME;
-	char *buf = malloc(buf_len * sizeof(*buf));
-	mem_mgmt_flag |= BUF;
+	ctx.client_name = malloc(name_len * sizeof(*ctx.client_name));
+	ctx.mem_mgmt_flag |= CLIENT_NAME;
+	ctx.buf = malloc(buf_len * sizeof(*ctx.buf));
+	ctx.mem_mgmt_flag |= BUF;
 
-	int in_fd = dup(a->conn_fd);
-	if (in_fd == -1) {
+	ctx.in_fd = dup(ctx.conn_fd);
+	if (ctx.in_fd == -1) {
 		fprintf(stderr, "Failed to dup() conn_fd=%d, errno=%d\n",
-			a->conn_fd, errno);
+			ctx.conn_fd, errno);
 		goto cleanup;
 	}
-	mem_mgmt_flag |= IN_FD;
+	ctx.mem_mgmt_flag |= IN_FD;
 
-	int out_fd = dup(a->conn_fd);
-	if (out_fd == -1) {
+	ctx.out_fd = dup(ctx.conn_fd);
+	if (ctx.out_fd == -1) {
 		fprintf(stderr, "Failed to dup() conn_fd=%d, errno=%d\n",
-			a->conn_fd, errno);
+			ctx.conn_fd, errno);
 		goto cleanup;
 	}
-	mem_mgmt_flag |= OUT_FD;
+	ctx.mem_mgmt_flag |= OUT_FD;
 
-	FILE *conn_in = fdopen(in_fd, "r");
-	if (!conn_in) goto cleanup;
-	mem_mgmt_flag &= ~(IN_FD);
-	mem_mgmt_flag |= CONN_IN;
+	ctx.conn_in = fdopen(ctx.in_fd, "r");
+	if (!ctx.conn_in) goto cleanup;
+	ctx.mem_mgmt_flag &= ~(IN_FD);
+	ctx.mem_mgmt_flag |= CONN_IN;
 
-	FILE *conn_out = fdopen(out_fd, "w");
-	if (!conn_out) goto cleanup;
-	mem_mgmt_flag &= ~(OUT_FD);
-	mem_mgmt_flag |= CONN_OUT;
+	ctx.conn_out = fdopen(ctx.out_fd, "w");
+	if (!ctx.conn_out) goto cleanup;
+	ctx.mem_mgmt_flag &= ~(OUT_FD);
+	ctx.mem_mgmt_flag |= CONN_OUT;
 
-	bytes_read = getline(&client_name, &name_len, conn_in);
-	mem_mgmt_flag |= CLIENT_NAME;
+	bytes_read = getline(&ctx.client_name, &name_len, ctx.conn_in);
+	ctx.mem_mgmt_flag |= CLIENT_NAME;
 
 	if (bytes_read == -1) {
 		fprintf(stderr, "getline() failed in client handler\n");
 		goto cleanup;
 	}
-	client_name[bytes_read-1] = '\0';
+	ctx.client_name[bytes_read-1] = '\0';
 
-	if (client_register(conn_out, a->conn_fd, client_name))
-		fprintf(stderr, "client_register() failed unexpectedly.\n");
+	if (client_register(
+		ctx.conn_out,
+		ctx.conn_fd,
+		ctx.client_name,
+		ctx.args->thread_handle
+	)) { fprintf(stderr, "client_register() failed unexpectedly.\n"); }
 
 	while(1) {
-		ssize_t b_read = getline(&buf, &buf_len, conn_in);
-		mem_mgmt_flag |= BUF;
+		ssize_t b_read = getline(&ctx.buf, &buf_len, ctx.conn_in);
+		ctx.mem_mgmt_flag |= BUF;
 		if (b_read == -1) {
-			//free(buf);
-			if (ferror(conn_in)) {
-				fprintf(stderr, "error on stream is set, errno=%d\n", errno);
-			} else if (feof(conn_in)) {
+			if (ferror(ctx.conn_in)) {
+				fprintf(stderr, "error on stream, errno=%d\n", errno);
+			} else if (feof(ctx.conn_in)) {
 				fprintf(stderr, "eof on stream is set\n");
 			}
-			fprintf(stderr, "Breaking from user: <%s>'s client loop\n", client_name);
+			fprintf(
+				stderr,
+				"Breaking from user: %s client loop\n",
+				ctx.client_name
+			);
 			goto cleanup;
 		}
 		pthread_mutex_lock(&message_queue.mutex);
-        if (message_queue.closed == true) {
-            pthread_mutex_unlock(&message_queue.mutex);
-            fprintf(stderr, "orca\n");
-            goto cleanup;
-        }
-		msg_entry = malloc(sizeof(*msg_entry));
-		mem_mgmt_flag |= MSG_ENTRY;
-		*msg_entry = (struct Ring_Entry) {
-			.data = buf,
+		if (message_queue.closed == true) {
+			pthread_mutex_unlock(&message_queue.mutex);
+			fprintf(stderr, "Queue closed, client %s exiting\n", ctx.client_name);
+			goto cleanup;
+		}
+		ctx.msg_entry = malloc(sizeof(*msg_entry));
+		ctx.mem_mgmt_flag |= MSG_ENTRY;
+		*(ctx.msg_entry) = (struct Ring_Entry) {
+			.data = ctx.buf,
 			.flags = RE_DYNAMIC | RE_DATA_DYNAMIC,
-			.client_fd = a->conn_fd,
-			.client_name = client_name,
-			.client_stream = conn_out
+			.client_fd = ctx.conn_fd,
+			.client_name = ctx.client_name,
+			.client_stream = ctx.conn_out
 		};
-		if (ring_enqueue(&message_queue.task_ring, msg_entry)) {
+		if (ring_enqueue(&message_queue.task_ring, ctx.msg_entry)) {
 			fprintf(stderr, "ring_enqueue failed\n");
 			goto cleanup;
 		}
-		mem_mgmt_flag &= ~(MSG_ENTRY);
-		buf = nullptr; //hand ownership of message buffer to the message_queue
-		mem_mgmt_flag &= ~(BUF);
+		ctx.mem_mgmt_flag &= ~(MSG_ENTRY);
+		ctx.buf = nullptr; //hand ownership of message buffer to the message_queue
+		ctx.mem_mgmt_flag &= ~(BUF);
 		pthread_cond_signal(&message_queue.cond_var);
 		pthread_mutex_unlock(&message_queue.mutex);
 	}
 
 cleanup:
+	pthread_cleanup_pop(1);
+	return nullptr;
+}
+
+
+void client_handler_cleanup(void *args) {
+	struct Client_Handler_Ctx *ctx = args;
 	uint8_t clean_idx = 0x01;
-	client_unregister(a->conn_fd);
+	client_unregister(ctx->conn_fd);
 	while (clean_idx) {
 		switch (clean_idx) {
 		case CLIENT_NAME:
-			if (mem_mgmt_flag & CLIENT_NAME) free(client_name);
+			if (ctx->mem_mgmt_flag & CLIENT_NAME) free(ctx->client_name);
 			break;
 		case BUF:
-			if (mem_mgmt_flag & BUF) free(buf);
+			if (ctx->mem_mgmt_flag & BUF) free(ctx->buf);
 			break;
 		case CONN_FD:
-			if (mem_mgmt_flag & CONN_FD) close(a->conn_fd);
+			if (ctx->mem_mgmt_flag & CONN_FD) close(ctx->conn_fd);
 			break;
 		case IN_FD:
-			if (mem_mgmt_flag & IN_FD) close(in_fd);
+			if (ctx->mem_mgmt_flag & IN_FD) close(ctx->in_fd);
 			break;
 		case OUT_FD:
-			if (mem_mgmt_flag & OUT_FD) close(out_fd);
+			if (ctx->mem_mgmt_flag & OUT_FD) close(ctx->out_fd);
 			break;
 		case CONN_IN:
-			if (mem_mgmt_flag & CONN_IN) fclose(conn_in);
+			if (ctx->mem_mgmt_flag & CONN_IN) fclose(ctx->conn_in);
 			break;
 		case CONN_OUT:
-			if (mem_mgmt_flag & CONN_OUT) fclose(conn_out);
+			if (ctx->mem_mgmt_flag & CONN_OUT) fclose(ctx->conn_out);
 			break;
 		case MSG_ENTRY:
-			if (mem_mgmt_flag & MSG_ENTRY) free(msg_entry);
+			if (ctx->mem_mgmt_flag & MSG_ENTRY) free(ctx->msg_entry);
 			break;
 		}
 		clean_idx = clean_idx << 0x01;
 		//using unsigned left shift overflow to abort the while loop
 	}
-	free(a);
-	return nullptr;
+	pthread_detach(*ctx->args->thread_handle);
+	free(ctx->args);
+}
+
+/*
+ * defun client_cancel_all
+ */
+void client_cancel_all(void) {
+	pthread_mutex_lock(&client_registry.mutex);
+	struct Client_Reg_Entry *c = client_registry.head;
+	while (c != nullptr) {
+		pthread_cancel(*c->thread_handle);
+		c = c->next;
+	}
+	pthread_mutex_unlock(&client_registry.mutex);
+	pthread_mutex_destroy(&client_registry.mutex);
 }
 
 /*

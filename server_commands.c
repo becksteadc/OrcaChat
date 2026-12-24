@@ -1,3 +1,4 @@
+#include <string.h>
 #include "server_commands.h"
 
 enum cmds_enums_server parse_cmds_server(char *cmd){

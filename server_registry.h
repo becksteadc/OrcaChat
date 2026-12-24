@@ -27,11 +27,12 @@ struct Client_Reg_Entry {
 	char *client_name;
 	struct Client_Reg_Entry *next;
 	FILE *send_stream;
+	pthread_t *thread_handle;
 };
 
 extern struct C_Reg_Table client_registry; //server_registry.c
 
-int client_register(FILE *send_stream, int sockfd, char *client_name);
+int client_register(FILE *send_stream, int sockfd, char *client_name, pthread_t *th);
 int client_unregister(int sockfd);
 
 #endif
